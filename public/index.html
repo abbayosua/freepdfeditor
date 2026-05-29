@@ -219,13 +219,20 @@
         .mode-whiteout .page-wrapper { cursor: crosshair; }
         .mode-whiteout .text-layer > span { cursor: crosshair; }
 
+        .mode-select .text-layer > span { cursor: grab; }
+        .mode-select .text-layer > span:active { cursor: grabbing; }
+        .mode-select .text-layer { cursor: default; }
+
+        .mode-text .text-layer { cursor: text; }
+        .mode-text .text-layer > span { cursor: text; }
+
         /* === RESPONSIVE SIDEBAR === */
         .workspace-with-sidebar { display: flex; flex: 1; overflow: hidden; }
     </style>
 </head>
 <body class="bg-gray-50 dark:bg-darkBg text-gray-900 dark:text-gray-100 min-h-screen flex flex-col font-sans transition-colors duration-200">
 
-    <header class="bg-white dark:bg-darkSurface shadow-md py-3 px-4 z-10">
+    <header class="sticky top-0 z-50 bg-white dark:bg-darkSurface shadow-md py-3 px-4">
         <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-2">
             <div class="flex items-center gap-3">
                 <h1 class="text-xl font-bold tracking-tight text-primary">FreePDFEditor</h1>
@@ -233,6 +240,16 @@
             </div>
             
             <div id="global-tools" class="flex items-center gap-2 bg-gray-100 dark:bg-gray-800 p-1.5 rounded-xl opacity-50 pointer-events-none transition-opacity flex-wrap">
+                <!-- Undo/Redo -->
+                <div class="flex bg-white dark:bg-gray-700 rounded-lg shadow-sm border border-gray-200 dark:border-gray-600 overflow-hidden">
+                    <button id="header-undo" class="px-2 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-600 border-r border-gray-200 dark:border-gray-600 disabled:opacity-30 disabled:cursor-not-allowed" disabled title="Undo (Ctrl+Z)">
+                        <i class="ph ph-arrow-counter-clockwise"></i>
+                    </button>
+                    <button id="header-redo" class="px-2 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-600 disabled:opacity-30 disabled:cursor-not-allowed" disabled title="Redo (Ctrl+Y)">
+                        <i class="ph ph-arrow-clockwise"></i>
+                    </button>
+                </div>
+                <div class="w-px h-6 bg-gray-300 dark:bg-gray-600"></div>
                 <!-- Tools -->
                 <div class="flex bg-white dark:bg-gray-700 rounded-lg shadow-sm border border-gray-200 dark:border-gray-600 overflow-hidden">
                     <button id="tool-select" class="tool-btn px-2.5 py-1.5 text-xs active-tool" data-tool="select" title="Select (V)">
@@ -322,7 +339,13 @@
                 <span class="mx-2">|</span>
                 <span id="whiteout-count"></span>
             </div>
-            <div class="flex gap-3">
+            <div class="flex gap-2 items-center">
+                <button id="btn-undo" class="flex items-center gap-1 bg-gray-300 hover:bg-gray-400 dark:bg-gray-600 dark:hover:bg-gray-500 text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-30 disabled:cursor-not-allowed" disabled title="Undo (Ctrl+Z)">
+                    <i class="ph ph-arrow-counter-clockwise text-sm"></i>
+                </button>
+                <button id="btn-redo" class="flex items-center gap-1 bg-gray-300 hover:bg-gray-400 dark:bg-gray-600 dark:hover:bg-gray-500 text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-30 disabled:cursor-not-allowed" disabled title="Redo (Ctrl+Y)">
+                    <i class="ph ph-arrow-clockwise text-sm"></i>
+                </button>
                 <button id="btn-reset" class="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 rounded-full text-sm font-medium transition-colors shadow-md">
                     <i class="ph ph-arrow-counter-clockwise text-sm"></i> Reset
                 </button>
@@ -332,6 +355,13 @@
             </div>
         </div>
     </footer>
+
+    <!-- Context Menu -->
+    <div id="context-menu" class="hidden fixed z-[100] bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 py-1 min-w-[160px]" style="display:none">
+        <button id="ctx-delete" class="flex items-center gap-2 w-full px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 text-left">
+            <i class="ph ph-trash"></i> Delete
+        </button>
+    </div>
 
     <script>
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
@@ -346,6 +376,9 @@
         let activeWrapperForMenu = null;
         let currentTool = 'select';
         let whiteouts = []; // [{pageIndex, x, y, w, h}]
+        let undoStack = [];
+        let redoStack = [];
+        const MAX_UNDO = 50;
         let thumbnailScale = 0.3;
         let sidebarOpen = true;
         let dragSrcIndex = -1;
@@ -389,9 +422,12 @@
                 toolBtns.forEach(b => b.classList.remove('active-tool'));
                 btn.classList.add('active-tool');
                 currentTool = btn.dataset.tool;
-                document.body.classList.toggle('mode-whiteout', currentTool === 'whiteout');
+                document.body.classList.remove('mode-whiteout', 'mode-select', 'mode-text');
+                document.body.classList.add('mode-' + currentTool);
             });
         });
+        // Init default mode
+        document.body.classList.add('mode-select');
 
         // Alignment
         document.querySelectorAll('.align-btn').forEach(btn => {
@@ -405,6 +441,10 @@
 
         document.getElementById('btn-reset').addEventListener('click', () => { if(confirm("Reset all changes?")) { whiteouts = []; loadPdfFromBytes(originalPdfBytes); } });
         document.getElementById('btn-save').addEventListener('click', async () => await saveModifiedPdf());
+        document.getElementById('btn-undo')?.addEventListener('click', undo);
+        document.getElementById('btn-redo')?.addEventListener('click', redo);
+        document.getElementById('header-undo')?.addEventListener('click', undo);
+        document.getElementById('header-redo')?.addEventListener('click', redo);
         btnAddBlank.addEventListener('click', () => { addPageMenu.style.display = 'none'; if (activeWrapperForMenu) addBlankPage(activeWrapperForMenu); });
         btnAddCopy.addEventListener('click', () => { addPageMenu.style.display = 'none'; if (activeWrapperForMenu) duplicatePage(activeWrapperForMenu); });
 
@@ -419,6 +459,8 @@
         // Keyboard shortcuts
         document.addEventListener('keydown', (e) => {
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+            if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+            if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
             if (e.key === 'v' || e.key === 'V') { document.getElementById('tool-select').click(); }
             if (e.key === 't' || e.key === 'T') { document.getElementById('tool-text').click(); }
             if (e.key === 'w' || e.key === 'W') { document.getElementById('tool-whiteout').click(); }
@@ -431,6 +473,8 @@
             const arrayBuffer = await file.arrayBuffer();
             originalPdfBytes = new Uint8Array(arrayBuffer);
             whiteouts = [];
+            undoStack = [];
+            redoStack = [];
             dropzone.classList.add('hidden');
             workspace.classList.remove('hidden');
             globalTools.classList.remove('opacity-50', 'pointer-events-none');
@@ -497,7 +541,18 @@
             textLayerDiv.style.width = `${viewport.width}px`;
             textLayerDiv.style.height = `${viewport.height}px`;
             textLayerDiv.addEventListener('dblclick', (e) => {
-                if(e.target === textLayerDiv) createNewTextElement(e, textLayerDiv);
+                const span = e.target.closest('span');
+                if (span) {
+                    enableTextEditing(span);
+                } else if (currentTool === 'text' && e.target === textLayerDiv) {
+                    createNewTextElement(e, textLayerDiv);
+                }
+            });
+            // Click on empty area in Text mode -> create new text
+            textLayerDiv.addEventListener('click', (e) => {
+                if (currentTool === 'text' && e.target === textLayerDiv) {
+                    createNewTextElement(e, textLayerDiv);
+                }
             });
             wrapper.appendChild(textLayerDiv);
 
@@ -584,6 +639,7 @@
 
                 if (w < 5 && h < 5) return;
 
+                pushState();
                 const pageIndex = parseInt(wrapper.dataset.originalIndex);
                 const wo = { pageIndex, x: x1, y: y1, w, h };
                 whiteouts.push(wo);
@@ -598,6 +654,7 @@
                 rectEl.setAttribute('stroke', '#ccc');
                 rectEl.setAttribute('stroke-width', '1');
                 rectEl.addEventListener('dblclick', () => {
+                    pushState();
                     rectEl.remove();
                     const idx = whiteouts.indexOf(wo);
                     if (idx > -1) whiteouts.splice(idx, 1);
@@ -634,6 +691,323 @@
 
         function updateWhiteoutCount() {
             whiteoutCount.textContent = whiteouts.length > 0 ? `${whiteouts.length} whiteout(s)` : '';
+        }
+
+        // ===== UNDO / REDO =====
+        function captureState() {
+            const wrappers = document.querySelectorAll('.page-wrapper');
+            const texts = [];
+            wrappers.forEach((w) => {
+                const spans = w.querySelectorAll('.text-layer > span');
+                const spanData = [];
+                spans.forEach(s => {
+                    spanData.push({
+                        html: s.innerHTML,
+                        left: s.style.left,
+                        top: s.style.top,
+                        fontSize: s.style.fontSize,
+                        fontFamily: s.style.fontFamily,
+                        color: s.style.color,
+                        className: s.className,
+                        dataset: Object.assign({}, s.dataset),
+                        minWidth: s.style.minWidth,
+                        maxWidth: s.style.maxWidth,
+                        isNewlyCreated: s.dataset.isNewlyCreated === 'true',
+                    });
+                });
+                texts.push({ 
+                    pageIndex: parseInt(w.dataset.originalIndex) || 0,
+                    isNew: w.dataset.isNew === 'true',
+                    pdfWidth: w.dataset.pdfWidth,
+                    pdfHeight: w.dataset.pdfHeight,
+                    spans: spanData 
+                });
+            });
+            return { 
+                whiteouts: JSON.parse(JSON.stringify(whiteouts)),
+                texts,
+                pageOrder: Array.from(wrappers).map(w => parseInt(w.dataset.originalIndex) || -1)
+            };
+        }
+
+        function pushState() {
+            redoStack = [];
+            undoStack.push(captureState());
+            if (undoStack.length > MAX_UNDO) undoStack.shift();
+            updateUndoButtons();
+        }
+
+        function undo() {
+            if (undoStack.length === 0) return;
+            redoStack.push(captureState());
+            const state = undoStack.pop();
+            restoreState(state);
+            updateUndoButtons();
+        }
+
+        function redo() {
+            if (redoStack.length === 0) return;
+            undoStack.push(captureState());
+            const state = redoStack.pop();
+            restoreState(state);
+            updateUndoButtons();
+        }
+
+        function restoreState(state) {
+            // Restore whiteouts
+            whiteouts = JSON.parse(JSON.stringify(state.whiteouts));
+            
+            // Restore page order and text content
+            const wrappers = document.querySelectorAll('.page-wrapper');
+            
+            // Re-order pages if needed
+            if (state.pageOrder) {
+                const currentWrappers = document.querySelectorAll('.page-wrapper');
+                // We can't easily reorder DOM elements by state, so re-render from original PDF
+                // But preserve text edits - use comprehensive approach
+                // For simplicity: re-render entire document
+                if (originalPdfBytes) {
+                    pdfContainer.innerHTML = '';
+                    loadPdfFromBytesWithState(originalPdfBytes, state);
+                    return;
+                }
+            }
+
+            // If no page order change, just restore whiteouts and text
+            renderExistingWhiteoutsAll();
+            whiteoutCount.textContent = whiteouts.length > 0 ? `${whiteouts.length} whiteout(s)` : '';
+
+            // Restore text spans content
+            const newWrappers = document.querySelectorAll('.page-wrapper');
+            state.texts.forEach((pageData, pi) => {
+                const wrapper = newWrappers[pi] || newWrappers[0];
+                if (!wrapper) return;
+                const spans = wrapper.querySelectorAll('.text-layer > span');
+                pageData.spans.forEach((sd, si) => {
+                    const span = spans[si];
+                    if (!span) return;
+                    span.innerHTML = sd.html;
+                    span.style.left = sd.left;
+                    span.style.top = sd.top;
+                    span.style.fontSize = sd.fontSize;
+                    if (sd.fontFamily) span.style.fontFamily = sd.fontFamily;
+                    if (sd.color) span.style.color = sd.color;
+                    span.className = sd.className;
+                    if (sd.minWidth) span.style.minWidth = sd.minWidth;
+                    if (sd.maxWidth) span.style.maxWidth = sd.maxWidth;
+                    Object.keys(sd.dataset).forEach(k => {
+                        span.dataset[k] = sd.dataset[k];
+                    });
+                });
+            });
+        }
+
+        async function loadPdfFromBytesWithState(bytes, state) {
+            pdfContainer.innerHTML = '';
+            floatingToolbar.style.display = 'none';
+            addPageMenu.style.display = 'none';
+            try {
+                const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() });
+                pdfDoc = await loadingTask.promise;
+                
+                // Build pages in the order specified by state.pageOrder
+                const pageIndices = state.pageOrder || Array.from({ length: pdfDoc.numPages }, (_, i) => i);
+                for (const idx of pageIndices) {
+                    if (idx >= 0 && idx < pdfDoc.numPages) {
+                        await renderPage(idx + 1);
+                    } else {
+                        // Add blank page for new pages
+                        const wrapper = document.createElement('div');
+                        wrapper.className = 'page-wrapper';
+                        wrapper.dataset.isNew = 'true';
+                        wrapper.dataset.pdfWidth = '595.28';
+                        wrapper.dataset.pdfHeight = '841.89';
+                        pdfContainer.appendChild(wrapper);
+                    }
+                }
+                updatePageIndicator();
+                updateThumbnails();
+                // Restore text and whiteouts after render
+                setTimeout(() => {
+                    restoreState(state);
+                }, 100);
+            } catch (error) {
+                console.error("PDF load error:", error);
+                alert("Unable to load the PDF.");
+            }
+        }
+
+        function renderExistingWhiteoutsAll() {
+            document.querySelectorAll('.page-wrapper').forEach(w => renderExistingWhiteouts(w));
+        }
+
+        function updateUndoButtons() {
+            const undoBtns = [document.getElementById('btn-undo'), document.getElementById('header-undo')];
+            const redoBtns = [document.getElementById('btn-redo'), document.getElementById('header-redo')];
+            undoBtns.forEach(btn => { if (btn) btn.disabled = undoStack.length === 0; });
+            redoBtns.forEach(btn => { if (btn) btn.disabled = redoStack.length === 0; });
+        }
+
+        // ===== CONTEXT MENU =====
+        let contextTarget = null;
+
+        document.addEventListener('contextmenu', (e) => {
+            const menu = document.getElementById('context-menu');
+            if (!menu) return;
+
+            // Find what was right-clicked
+            const whiteoutRect = e.target.closest('.whiteout-overlay rect');
+            const textSpan = e.target.closest('.text-layer > span');
+            const pageWrapper = e.target.closest('.page-wrapper');
+
+            if (whiteoutRect) {
+                e.preventDefault();
+                contextTarget = whiteoutRect;
+                showContextMenu(e.clientX, e.clientY, 'whiteout');
+            } else if (textSpan) {
+                e.preventDefault();
+                contextTarget = textSpan;
+                showContextMenu(e.clientX, e.clientY, 'text');
+            } else if (pageWrapper && !e.target.closest('.page-controls')) {
+                e.preventDefault();
+                contextTarget = pageWrapper;
+                showContextMenu(e.clientX, e.clientY, 'page');
+            }
+        });
+
+        function showContextMenu(x, y, type) {
+            const menu = document.getElementById('context-menu');
+            const btn = document.getElementById('ctx-delete');
+            if (!menu || !btn) return;
+
+            const labels = { whiteout: 'Delete Whiteout', text: 'Delete Text', page: 'Delete Page' };
+            btn.innerHTML = `<i class="ph ph-trash"></i> ${labels[type] || 'Delete'}`;
+            btn.dataset.type = type;
+
+            menu.style.display = 'block';
+            menu.style.left = Math.min(x, window.innerWidth - 180) + 'px';
+            menu.style.top = Math.min(y, window.innerHeight - 60) + 'px';
+        }
+
+        document.getElementById('ctx-delete')?.addEventListener('click', () => {
+            const menu = document.getElementById('context-menu');
+            if (!contextTarget) return;
+
+            const type = document.getElementById('ctx-delete').dataset.type;
+            if (type === 'whiteout') {
+                // Find and remove the whiteout from our data
+                const svg = contextTarget.closest('svg');
+                const rect = contextTarget;
+                const wo = { x: parseFloat(rect.getAttribute('x')), y: parseFloat(rect.getAttribute('y')), w: parseFloat(rect.getAttribute('width')), h: parseFloat(rect.getAttribute('height')) };
+                // Match by approximate position
+                const idx = whiteouts.findIndex(w => Math.abs(w.x - wo.x) < 2 && Math.abs(w.y - wo.y) < 2 && Math.abs(w.w - wo.w) < 2 && Math.abs(w.h - wo.h) < 2);
+                if (idx > -1) {
+                    pushState();
+                    whiteouts.splice(idx, 1);
+                    rect.remove();
+                    updateWhiteoutCount();
+                }
+            } else if (type === 'text') {
+                const span = contextTarget;
+                pushState();
+                span.remove();
+            } else if (type === 'page') {
+                const wrapper = contextTarget;
+                if (confirm('Delete this page?')) {
+                    pushState();
+                    wrapper.remove();
+                    updatePageIndicator();
+                    updateThumbnails();
+                }
+            }
+
+            contextTarget = null;
+            menu.style.display = 'none';
+        });
+
+        document.addEventListener('click', () => {
+            const menu = document.getElementById('context-menu');
+            if (menu) menu.style.display = 'none';
+        });
+
+        // ===== TEXT SPAN HANDLERS (tool-aware) =====
+        let dragSpan = null;
+        let dragStartX = 0, dragStartY = 0;
+        let dragOrigLeft = 0, dragOrigTop = 0;
+        let isDraggingText = false;
+
+        function attachSpanHandlers(span) {
+            span.addEventListener('mousedown', (e) => {
+                if (currentTool === 'select') {
+                    // Start drag
+                    dragSpan = span;
+                    dragStartX = e.clientX;
+                    dragStartY = e.clientY;
+                    dragOrigLeft = span.offsetLeft;
+                    dragOrigTop = span.offsetTop;
+                    isDraggingText = false;
+                    span.style.cursor = 'grabbing';
+                    e.preventDefault();
+                } else if (currentTool === 'text') {
+                    // Click to edit
+                    e.preventDefault();
+                    enableTextEditing(span);
+                }
+            });
+
+            span.addEventListener('dblclick', (e) => {
+                e.preventDefault();
+                enableTextEditing(span);
+            });
+        }
+
+        document.addEventListener('mousemove', (e) => {
+            if (!dragSpan || currentTool !== 'select') return;
+            const dx = e.clientX - dragStartX;
+            const dy = e.clientY - dragStartY;
+            if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+                isDraggingText = true;
+                dragSpan.style.left = (dragOrigLeft + dx) + 'px';
+                dragSpan.style.top = (dragOrigTop + dy) + 'px';
+                dragSpan.style.cursor = 'grabbing';
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (dragSpan) {
+                if (isDraggingText) {
+                    if (!dragSpan.dataset.isNewlyCreated) {
+                        pushState();
+                        dragSpan.classList.add('text-modified');
+                    }
+                }
+                dragSpan.style.cursor = '';
+                dragSpan = null;
+                isDraggingText = false;
+            }
+        });
+
+        function enableTextEditing(span) {
+            if (span.getAttribute('contenteditable') === 'true') return;
+            span.setAttribute('contenteditable', 'true');
+            span.dataset.originalText = span.textContent;
+            span.classList.add('text-modified');
+            span.style.color = 'black';
+            setTimeout(() => {
+                span.focus();
+                // Select all text
+                const range = document.createRange();
+                range.selectNodeContents(span);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                handleTextFocus({ target: span });
+            }, 50);
+        }
+
+        function disableTextEditing(span) {
+            span.removeAttribute('contenteditable');
+            floatingToolbar.style.display = 'none';
         }
 
         // ===== THUMBNAILS =====
@@ -715,6 +1089,7 @@
         pdfContainer.addEventListener('scroll', highlightCurrentThumbnail);
 
         async function reorderPages(fromIdx, toIdx) {
+            pushState();
             // Reorder in-place by swapping page-wrapper elements
             const wrappers = document.querySelectorAll('.page-wrapper');
             if (fromIdx < 0 || fromIdx >= wrappers.length || toIdx < 0 || toIdx >= wrappers.length) return;
@@ -777,14 +1152,12 @@
             span.dataset.fontSize = '14';
             span.style.fontFamily = 'Helvetica';
             span.dataset.fontFamily = 'Helvetica';
-            span.setAttribute('contenteditable', 'true');
             span.classList.add('text-modified');
             span.style.color = 'black';
             span.style.minWidth = '30px';
             layerDiv.appendChild(span);
-            span.addEventListener('focus', handleTextFocus);
-            span.addEventListener('blur', handleTextBlur);
-            setTimeout(() => span.focus(), 50);
+            attachSpanHandlers(span);
+            enableTextEditing(span);
         }
 
         function addBlankPage(afterWrapper) {
@@ -802,6 +1175,8 @@
             wrapper.dataset.isNew = 'true';
             wrapper.dataset.pdfWidth = width;
             wrapper.dataset.pdfHeight = height;
+
+            pushState();
 
             const controls = document.createElement('div');
             controls.className = 'page-controls';
@@ -821,7 +1196,17 @@
             textLayerDiv.style.width = `${scaledWidth}px`;
             textLayerDiv.style.height = `${scaledHeight}px`;
             textLayerDiv.addEventListener('dblclick', (e) => {
-                if(e.target === textLayerDiv) createNewTextElement(e, textLayerDiv);
+                const span = e.target.closest('span');
+                if (span) {
+                    enableTextEditing(span);
+                } else if (currentTool === 'text' && e.target === textLayerDiv) {
+                    createNewTextElement(e, textLayerDiv);
+                }
+            });
+            textLayerDiv.addEventListener('click', (e) => {
+                if (currentTool === 'text' && e.target === textLayerDiv) {
+                    createNewTextElement(e, textLayerDiv);
+                }
             });
             wrapper.appendChild(textLayerDiv);
 
@@ -857,6 +1242,8 @@
             newWrapper.dataset.isNew = sourceWrapper.dataset.isNew;
             newWrapper.dataset.pdfWidth = width;
             newWrapper.dataset.pdfHeight = height;
+
+            pushState();
             
             const controls = document.createElement('div');
             controls.className = 'page-controls';
@@ -878,7 +1265,17 @@
             newTextLayer.style.width = `${scaledWidth}px`;
             newTextLayer.style.height = `${scaledHeight}px`;
             newTextLayer.addEventListener('dblclick', (e) => {
-                if(e.target === newTextLayer) createNewTextElement(e, newTextLayer);
+                const span = e.target.closest('span');
+                if (span) {
+                    enableTextEditing(span);
+                } else if (currentTool === 'text' && e.target === newTextLayer) {
+                    createNewTextElement(e, newTextLayer);
+                }
+            });
+            newTextLayer.addEventListener('click', (e) => {
+                if (currentTool === 'text' && e.target === newTextLayer) {
+                    createNewTextElement(e, newTextLayer);
+                }
             });
             srcTextLayer.querySelectorAll('span').forEach(span => {
                 const ns = document.createElement('span');
@@ -886,9 +1283,7 @@
                 ns.className = span.className;
                 ns.style.cssText = span.style.cssText;
                 Object.assign(ns.dataset, span.dataset);
-                ns.setAttribute('contenteditable', 'true');
-                ns.addEventListener('focus', handleTextFocus);
-                ns.addEventListener('blur', handleTextBlur);
+                attachSpanHandlers(ns);
                 newTextLayer.appendChild(ns);
             });
             newWrapper.appendChild(newTextLayer);
@@ -914,6 +1309,7 @@
         function attachPageControlEvents(wrapper) {
             wrapper.querySelector('.delete-page-btn').addEventListener('click', () => {
                 if(confirm('Delete this page?')) {
+                    pushState();
                     wrapper.remove();
                     updatePageIndicator();
                     updateThumbnails();
@@ -950,13 +1346,11 @@
                 if(span.offsetWidth === 0) return;
                 span.style.maxWidth = `${span.offsetWidth + 20}px`;
                 span.style.minWidth = `${span.offsetWidth}px`;
-                span.setAttribute('contenteditable', 'true');
                 span.dataset.originalText = span.textContent;
                 const style = window.getComputedStyle(span);
                 span.dataset.fontFamily = style.fontFamily;
                 span.dataset.fontSize = style.fontSize;
-                span.addEventListener('focus', handleTextFocus);
-                span.addEventListener('blur', handleTextBlur);
+                attachSpanHandlers(span);
             });
         }
 
@@ -975,6 +1369,7 @@
             const currentText = span.textContent.replace(/\n/g, '').trim();
             const originalText = (span.dataset.originalText || '').replace(/\n/g, '').trim();
             if (currentText !== originalText || span.dataset.isNewlyCreated === 'true') {
+                if (currentText !== originalText) pushState();
                 span.classList.add('text-modified');
                 if(currentText === '') {
                     span.innerHTML = '&nbsp;';
@@ -988,6 +1383,8 @@
                 span.style.color = 'transparent';
                 span.innerHTML = span.dataset.originalText;
             }
+            // Keep contenteditable for next interaction
+            // Toolbar will hide after clicking elsewhere via global mousedown
         }
 
         function positionToolbar(element) {
