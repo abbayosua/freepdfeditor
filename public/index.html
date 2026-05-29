@@ -266,10 +266,11 @@
                 <div class="w-px h-6 bg-gray-300 dark:bg-gray-600"></div>
 
                 <!-- Zoom -->
-                <div class="flex items-center bg-white dark:bg-gray-700 rounded-lg shadow-sm border border-gray-200 dark:border-gray-600 overflow-hidden">
-                    <button id="zoom-out" class="px-2 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-600 border-r border-gray-200 dark:border-gray-600"><i class="ph ph-minus text-xs"></i></button>
+                <div id="zoom-controls" class="flex items-center bg-white dark:bg-gray-700 rounded-lg shadow-sm border border-gray-200 dark:border-gray-600 overflow-hidden">
+                    <button id="zoom-out" class="px-2 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-600 border-r border-gray-200 dark:border-gray-600" title="Zoom Out (Alt+Scroll)"><i class="ph ph-magnifying-glass-minus text-xs"></i></button>
+                    <button id="zoom-fit" class="px-2 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-600 border-r border-gray-200 dark:border-gray-600" title="Fit to Width"><i class="ph ph-scan text-xs"></i></button>
                     <input type="text" id="zoom-input" value="100%" class="w-14 text-center bg-transparent border-none focus:outline-none text-xs font-medium" />
-                    <button id="zoom-in" class="px-2 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-600 border-l border-gray-200 dark:border-gray-600"><i class="ph ph-plus text-xs"></i></button>
+                    <button id="zoom-in" class="px-2 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-600 border-l border-gray-200 dark:border-gray-600" title="Zoom In (Alt+Scroll)"><i class="ph ph-magnifying-glass-plus text-xs"></i></button>
                 </div>
 
                 <!-- Alignment -->
@@ -415,6 +416,16 @@
         zoomInBtn.addEventListener('click', () => updateZoom(currentScale + 0.2));
         zoomOutBtn.addEventListener('click', () => updateZoom(currentScale - 0.2));
         zoomInput.addEventListener('change', (e) => { let val = parseInt(e.target.value.replace('%', '')); if (!isNaN(val) && val > 10) updateZoom(val / 100); else updateZoomDisplay(); });
+        document.getElementById('zoom-fit')?.addEventListener('click', zoomToFit);
+
+        // Alt+Wheel zoom on the PDF container
+        pdfContainer.addEventListener('wheel', (e) => {
+            if (e.altKey) {
+                e.preventDefault();
+                const delta = e.deltaY > 0 ? -0.15 : 0.15;
+                updateZoom(currentScale + delta);
+            }
+        }, { passive: false });
         
         // Tool buttons
         toolBtns.forEach(btn => {
@@ -1333,6 +1344,19 @@
         }
 
         function updateZoomDisplay() { zoomInput.value = Math.round(currentScale * 100) + '%'; }
+
+        function zoomToFit() {
+            if (!pdfDoc) return;
+            const container = pdfContainer;
+            const containerWidth = container.clientWidth - 40; // padding
+            if (containerWidth <= 0) return;
+            // Get first page width at scale 1
+            pdfDoc.getPage(1).then(page => {
+                const vp = page.getViewport({ scale: 1 });
+                const newScale = Math.max(0.3, Math.min(3, containerWidth / vp.width));
+                updateZoom(Math.round(newScale * 10) / 10);
+            });
+        }
 
         function updatePageIndicator() {
             const wrappers = document.querySelectorAll('.page-wrapper');
