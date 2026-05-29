@@ -226,6 +226,11 @@
         .mode-text .text-layer { cursor: text; }
         .mode-text .text-layer > span { cursor: text; }
 
+        .mode-zoom .page-wrapper { cursor: zoom-in; }
+        .mode-zoom .page-wrapper:active { cursor: zoom-in; }
+        .mode-zoom .text-layer { pointer-events: none; }
+        .mode-zoom .text-layer > span { pointer-events: none; }
+
         /* === RESPONSIVE SIDEBAR === */
         .workspace-with-sidebar { display: flex; flex: 1; overflow: hidden; }
     </style>
@@ -257,6 +262,9 @@
                     </button>
                     <button id="tool-text" class="tool-btn px-2.5 py-1.5 text-xs" data-tool="text" title="Add Text (T)">
                         <i class="ph ph-text-t"></i>
+                    </button>
+                    <button id="tool-zoom" class="tool-btn px-2.5 py-1.5 text-xs" data-tool="zoom" title="Zoom (Z) - Click to zoom in, Alt+click to zoom out">
+                        <i class="ph ph-magnifying-glass"></i>
                     </button>
                     <button id="tool-whiteout" class="tool-btn px-2.5 py-1.5 text-xs" data-tool="whiteout" title="Whiteout (W)">
                         <i class="ph ph-square"></i>
@@ -433,7 +441,7 @@
                 toolBtns.forEach(b => b.classList.remove('active-tool'));
                 btn.classList.add('active-tool');
                 currentTool = btn.dataset.tool;
-                document.body.classList.remove('mode-whiteout', 'mode-select', 'mode-text');
+                document.body.classList.remove('mode-whiteout', 'mode-select', 'mode-text', 'mode-zoom');
                 document.body.classList.add('mode-' + currentTool);
             });
         });
@@ -474,6 +482,7 @@
             if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
             if (e.key === 'v' || e.key === 'V') { document.getElementById('tool-select').click(); }
             if (e.key === 't' || e.key === 'T') { document.getElementById('tool-text').click(); }
+            if (e.key === 'z' || e.key === 'Z') { document.getElementById('tool-zoom').click(); }
             if (e.key === 'w' || e.key === 'W') { document.getElementById('tool-whiteout').click(); }
         });
 
@@ -555,8 +564,9 @@
                 const span = e.target.closest('span');
                 if (span) {
                     enableTextEditing(span);
-                } else if (currentTool === 'text' && e.target === textLayerDiv) {
-                    createNewTextElement(e, textLayerDiv);
+                } else if (e.target === textLayerDiv) {
+                    // Double-click on empty area does nothing by default
+                    // In Text mode, single click already creates new text
                 }
             });
             // Click on empty area in Text mode -> create new text
@@ -852,6 +862,13 @@
             document.querySelectorAll('.page-wrapper').forEach(w => renderExistingWhiteouts(w));
         }
 
+        // ===== ZOOM TOOL =====
+        pdfContainer.addEventListener('click', (e) => {
+            if (currentTool !== 'zoom') return;
+            const factor = e.altKey ? -0.5 : 0.5;
+            updateZoom(currentScale + factor);
+        });
+
         function updateUndoButtons() {
             const undoBtns = [document.getElementById('btn-undo'), document.getElementById('header-undo')];
             const redoBtns = [document.getElementById('btn-redo'), document.getElementById('header-redo')];
@@ -950,7 +967,6 @@
         function attachSpanHandlers(span) {
             span.addEventListener('mousedown', (e) => {
                 if (currentTool === 'select') {
-                    // Start drag
                     dragSpan = span;
                     dragStartX = e.clientX;
                     dragStartY = e.clientY;
@@ -959,10 +975,6 @@
                     isDraggingText = false;
                     span.style.cursor = 'grabbing';
                     e.preventDefault();
-                } else if (currentTool === 'text') {
-                    // Click to edit
-                    e.preventDefault();
-                    enableTextEditing(span);
                 }
             });
 
@@ -1210,8 +1222,6 @@
                 const span = e.target.closest('span');
                 if (span) {
                     enableTextEditing(span);
-                } else if (currentTool === 'text' && e.target === textLayerDiv) {
-                    createNewTextElement(e, textLayerDiv);
                 }
             });
             textLayerDiv.addEventListener('click', (e) => {
@@ -1279,8 +1289,6 @@
                 const span = e.target.closest('span');
                 if (span) {
                     enableTextEditing(span);
-                } else if (currentTool === 'text' && e.target === newTextLayer) {
-                    createNewTextElement(e, newTextLayer);
                 }
             });
             newTextLayer.addEventListener('click', (e) => {
