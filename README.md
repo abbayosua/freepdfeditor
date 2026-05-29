@@ -40,7 +40,7 @@
 
 ## 🚀 Demo
 
-Akses langsung: **http://localhost/freepdfeditor/public/**
+Akses langsung: **http://157.15.40.90/freepdfeditor/public/**
 
 Atau buka file `public/index.html` di browser — karena murni client-side, tidak butuh server khusus.
 
@@ -105,9 +105,9 @@ cd freepdfeditor
 # Buka public/index.html di browser
 ```
 
-Atau via Laragon/XAMPP:
+Atau via Laragon:
 ```
-http://localhost/freepdfeditor/public/
+http://157.15.40.90/freepdfeditor/public/
 ```
 
 ### Ingin berkontribusi?
